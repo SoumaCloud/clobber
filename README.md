@@ -50,8 +50,17 @@ Requirements: Rust 1.99 or newer.
 
 ```bash
 git clone https://github.com/froth-labs/clobber && cd clobber
+scripts/demo.sh        # the whole demo in about a minute; PAUSE=1 to step through it
+```
+
+Or step by step:
+
+```bash
 cargo build --release
 alias clobber=./target/release/clobber
+
+clobber --db story.rl story --mode shadow   # planner, coder, reviewer on one ticket; the coder works from an old view
+clobber --db safe.rl  story --mode protect  # same story: the coder is refused, reads again, writes on top
 
 clobber --db team.rl demo --agents 5 --mode shadow   # agents write over each other; Clobber records it
 clobber --db team.rl conflicts                       # who wrote on an outdated view, and what they missed

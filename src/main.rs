@@ -40,6 +40,12 @@ impl From<ModeArg> for Mode {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// A short scripted story: three agents on one ticket, one of them working from an old
+    /// view. Use a fresh --db.
+    Story {
+        #[arg(long, value_enum, default_value_t = ModeArg::Shadow)]
+        mode: ModeArg,
+    },
     /// Simulate agents updating shared tasks; count lost updates and what Clobber saw.
     Demo {
         #[arg(long, default_value_t = 5)]
@@ -171,7 +177,140 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             demo(&team, agents, rounds, tasks, think_ms, mode.into(), seed)?;
         }
+        Cmd::Story { mode } => story(&team, &cli.db, mode.into())?,
     }
+    Ok(())
+}
+
+const TICKET: &str = "ticket-42";
+
+fn step(n: u32, what: &str) {
+    println!("\n{n}. {what}");
+}
+
+fn show(w: &Written) -> Option<i64> {
+    match w {
+        Written::Applied { fact, missed } if missed.is_empty() => {
+            println!("   stored #{fact}");
+            Some(*fact)
+        }
+        Written::Applied { fact, missed } => {
+            println!("   stored #{fact}, but it was written on an old view. It never read:");
+            for m in missed {
+                println!("     #{} by {}: {}", m.id, m.by, m.text);
+            }
+            Some(*fact)
+        }
+        Written::Refused { missed } => {
+            println!("   REFUSED, nothing stored. Read these first, then retry:");
+            for m in missed {
+                println!("     #{} by {}: {}", m.id, m.by, m.text);
+            }
+            None
+        }
+    }
+}
+
+/// Three agents on one ticket. The coder reads first, then works from that old view while
+/// the planner records the real cause.
+fn story(team: &Team, db: &str, mode: Mode) -> Result<(), Box<dyn std::error::Error>> {
+    let mut c = team.connect()?;
+    if team.snapshot(&mut c)?.facts.iter().any(|f| f.2 == TICKET) {
+        println!("note: {TICKET} already has facts in {db}; use a fresh --db for a clean story");
+    }
+    println!(
+        "Story: planner, coder and reviewer share one memory. {TICKET}: login fails on Safari."
+    );
+    println!("Mode: {mode:?}");
+
+    step(
+        1,
+        "The coder reads the ticket (nothing yet) and goes off to investigate.",
+    );
+    team.recall(&mut c, "coder", TICKET, 5)?;
+
+    step(
+        2,
+        "Meanwhile the planner reads it and records the root cause.",
+    );
+    team.recall(&mut c, "planner", TICKET, 5)?;
+    show(&team.remember(
+        &mut c,
+        "planner",
+        TICKET,
+        "cause: Safari blocks the session cookie; fix the SameSite flag",
+        mode,
+    )?);
+
+    step(
+        3,
+        "The coder comes back, still working from step 1, and writes its own conclusion.",
+    );
+    let coder = team.remember(
+        &mut c,
+        "coder",
+        TICKET,
+        "cause: CSS bug in the login form; rewriting the form",
+        mode,
+    )?;
+    let wrong = match (show(&coder), &coder) {
+        (Some(f), Written::Applied { missed, .. }) if !missed.is_empty() => Some(f),
+        (Some(_), _) => None,
+        (None, _) => {
+            step(
+                4,
+                "The coder reads again, sees the planner's finding, and writes on top of it.",
+            );
+            team.recall(&mut c, "coder", TICKET, 5)?;
+            show(&team.remember(
+                &mut c,
+                "coder",
+                TICKET,
+                "agree with planner: fixing the SameSite cookie flag",
+                mode,
+            )?);
+            None
+        }
+    };
+
+    let next = if matches!(coder, Written::Refused { .. }) {
+        5
+    } else {
+        4
+    };
+    step(next, "The reviewer reads the latest note and approves it.");
+    team.recall(&mut c, "reviewer", TICKET, 5)?;
+    show(&team.remember(
+        &mut c,
+        "reviewer",
+        TICKET,
+        "approved: ship the coder's fix",
+        mode,
+    )?);
+
+    println!("\nWhat Clobber knows now:");
+    let conflicts = team.conflicts(&mut c)?;
+    if conflicts.is_empty() {
+        println!("   no stale writes recorded");
+    }
+    for x in &conflicts {
+        println!(
+            "   stale write: {} wrote #{} on {} without reading #{} by {}",
+            x.writer, x.fact, x.entity, x.missed, x.missed_by
+        );
+    }
+    if let Some(f) = wrong {
+        for d in team.blast_radius(&mut c, f)? {
+            println!(
+                "   built on that stale write: #{} by {}: {}",
+                d.id, d.by, d.text
+            );
+        }
+    }
+    if mode == Mode::Off {
+        println!("   (mode off: nothing was checked, so the coder silently overwrote the planner)");
+    }
+    println!("\nNext: clobber --db {db} report   (the graph, stale writes in red)");
     Ok(())
 }
 
