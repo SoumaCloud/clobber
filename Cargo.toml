@@ -1,0 +1,14 @@
+[package]
+name = "clobber"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+description = "Shared memory for AI agent teams on Relate that catches agents overwriting each other"
+repository = "https://github.com/froth-labs/clobber"
+keywords = ["relate", "graph", "agents", "memory", "cypher"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+relate = "1.4"
+serde_json = "1"
